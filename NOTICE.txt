@@ -1,0 +1,3 @@
+ComfyUI External Workflows
+Experimental third-party custom node; not affiliated with Comfy-Org.
+Source workflows are read and written only within ComfyUI's user workflows directory.
