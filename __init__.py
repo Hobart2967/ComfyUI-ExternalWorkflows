@@ -92,7 +92,10 @@ def _widget_defaults(wrapper: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _input_spec(inp: dict[str, Any], defaults: dict[str, Any], multiline: bool = False):
+def _input_spec(
+    inp: dict[str, Any], defaults: dict[str, Any], multiline: bool = False,
+    combo: tuple[list, bool] | None = None,
+):
     name = inp["name"]
     typ = str(inp.get("type", "*"))
     widget = inp.get("widget")
@@ -105,12 +108,77 @@ def _input_spec(inp: dict[str, Any], defaults: dict[str, Any], multiline: bool =
         if typ == "FLOAT":
             return ("FLOAT", {"default": float(value) if value is not None else 1.0})
         if typ == "COMBO":
-            # Keep the saved choice editable; the native combo options are
-            # retained in the source workflow but aren't exposed by all builds.
+            if combo is not None:
+                choices, multiselect = combo
+                options = {"multiselect": True} if multiselect else {}
+                if value is not None and (
+                    all(item in choices for item in value) if multiselect and isinstance(value, list)
+                    else not multiselect and value in choices
+                ):
+                    options["default"] = value
+                elif value is not None:
+                    log.warning("Saved value for combo input %s is not among its available choices", name)
+                return (choices, options)
             return ("STRING", {"default": str(value if value is not None else "")})
         if typ == "STRING":
             return ("STRING", {"default": str(value if value is not None else ""), "multiline": multiline})
     return (typ, {})
+
+
+def _combo_inputs(definition: dict[str, Any], combo_slots: set[int]) -> dict[int, tuple[list, bool]]:
+    if not combo_slots:
+        return {}
+    internal_nodes = {node["id"]: node for node in definition.get("nodes", [])}
+    outgoing: dict[tuple[int, int], list] = {}
+    for link in definition.get("links", []):
+        outgoing.setdefault((link.get("origin_id"), link.get("origin_slot")), []).append(link)
+
+    combos = {}
+    for slot in combo_slots:
+        pending = [(-10, slot)]
+        visited = set()
+        found = []
+        while pending:
+            origin = pending.pop()
+            if origin in visited:
+                continue
+            visited.add(origin)
+            for link in outgoing.get(origin, []):
+                node = internal_nodes.get(link.get("target_id"))
+                if node is None:
+                    continue
+                if node.get("type") == "Reroute":
+                    pending.append((node["id"], 0))
+                    continue
+                inputs = node.get("inputs", [])
+                target_slot = link.get("target_slot", -1)
+                if not 0 <= target_slot < len(inputs):
+                    continue
+                node_class = nodes.NODE_CLASS_MAPPINGS.get(node.get("type"))
+                if node_class is None:
+                    log.warning("Cannot determine combo choices: node type %s is unavailable", node.get("type"))
+                    continue
+                schema = node_class.INPUT_TYPES()
+                name = inputs[target_slot]["name"]
+                spec = schema.get("required", {}).get(name) or schema.get("optional", {}).get(name)
+                if not spec:
+                    continue
+                settings = spec[1] if len(spec) > 1 else {}
+                choices = spec[0] if isinstance(spec[0], list) else (
+                    settings.get("options") if spec[0] == "COMBO" else None
+                )
+                if isinstance(choices, list):
+                    found.append((choices, bool(settings.get("multiselect", False))))
+        if found and all(multiselect == found[0][1] for _, multiselect in found):
+            choices = list(found[0][0])
+            for other, _ in found[1:]:
+                choices = [choice for choice in choices if choice in other]
+            if not choices:
+                log.warning("No shared combo choices are available for subgraph input slot %s", slot)
+            combos[slot] = (choices, found[0][1])
+        else:
+            log.warning("Cannot determine compatible combo choices for subgraph input slot %s; using a string", slot)
+    return combos
 
 
 def _multiline_inputs(definition: dict[str, Any]) -> set[int]:
@@ -170,10 +238,13 @@ def _build_node(relative_path: str, subgraph_id: str, display_name: str):
         outputs = instance.get("outputs", [])
         interface_outputs = definition.get("outputs", [])
         multiline_inputs = _multiline_inputs(definition)
+        combo_inputs = _combo_inputs(definition, {
+            index for index, inp in enumerate(inputs) if inp.get("type") == "COMBO" and inp.get("widget")
+        })
         required, optional = {}, {}
         for index, inp in enumerate(inputs):
             target = optional if _is_optional_input(inp) else required
-            input_type, options = _input_spec(inp, defaults, index in multiline_inputs)
+            input_type, options = _input_spec(inp, defaults, index in multiline_inputs, combo_inputs.get(index))
             interface = interface_inputs[index] if index < len(interface_inputs) else {}
             label = interface.get("label") or inp.get("label")
             if label:

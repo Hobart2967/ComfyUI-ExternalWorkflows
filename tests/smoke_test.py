@@ -212,6 +212,68 @@ assert inputs["single"] == ("STRING", {"default": "one line", "multiline": False
 assert inputs["multi"] == ("STRING", {"default": "two\nlines", "multiline": True, "display_name": "Multiline text"})
 assert inputs["mixed"] == ("STRING", {"default": "mixed", "multiline": True, "display_name": "Mixed text"})
 
+saved_instance = json.loads(json.dumps(instance))
+saved_definition = json.loads(json.dumps(definition))
+
+class ModelLoader:
+    choices = ["model-a", "model-b"]
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "clip": (["clip-a", "clip-b"],),
+            "vae": ("COMBO", {"options": ["vae-a", "vae-b"]}),
+            "model": (cls.choices,),
+            "multiple": ("COMBO", {"options": ["a", "b"], "multiselect": True}),
+        }}
+
+class OtherModelLoader:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"optional": {"model": (["model-b", "model-c"],)}}
+
+nodes.NODE_CLASS_MAPPINGS.update({"ModelLoader": ModelLoader, "OtherModelLoader": OtherModelLoader})
+instance["inputs"] = [
+    {"name": "clip", "type": "COMBO", "widget": {"name": "clip"}},
+    {"name": "vae", "label": "VAE", "type": "COMBO", "widget": {"name": "vae"}, "shape": 7},
+    {"name": "model", "type": "COMBO", "widget": {"name": "model"}},
+    {"name": "unknown", "type": "COMBO", "widget": {"name": "unknown"}},
+    {"name": "multiple", "type": "COMBO", "widget": {"name": "multiple"}},
+]
+instance["widgets_values"] = ["clip-b", "vae-a", "model-b", "saved", ["a", "b"]]
+definition["inputs"] = [{"name": name} for name in ("clip", "vae", "model", "unknown", "multiple")]
+definition["nodes"] = [
+    {"id": 20, "type": "ModelLoader", "inputs": [
+        {"name": "clip", "link": 20}, {"name": "vae", "link": 21}, {"name": "model", "link": 23},
+        {"name": "multiple", "link": 25},
+    ]},
+    {"id": 21, "type": "Reroute", "inputs": [{"name": "", "link": 22}]},
+    {"id": 22, "type": "OtherModelLoader", "inputs": [{"name": "model", "link": 24}]},
+]
+definition["links"] = [
+    {"id": 20, "origin_id": -10, "origin_slot": 0, "target_id": 20, "target_slot": 0},
+    {"id": 21, "origin_id": -10, "origin_slot": 1, "target_id": 20, "target_slot": 1},
+    {"id": 22, "origin_id": -10, "origin_slot": 2, "target_id": 21, "target_slot": 0},
+    {"id": 23, "origin_id": 21, "origin_slot": 0, "target_id": 20, "target_slot": 2},
+    {"id": 24, "origin_id": 21, "origin_slot": 0, "target_id": 22, "target_slot": 0},
+    {"id": 25, "origin_id": -10, "origin_slot": 4, "target_id": 20, "target_slot": 3},
+]
+(root / "Shared.json").write_text(json.dumps(workflow), encoding="utf-8")
+schema = cls.INPUT_TYPES()
+assert schema["required"]["clip"] == (["clip-a", "clip-b"], {"default": "clip-b"})
+assert schema["optional"]["vae"] == (["vae-a", "vae-b"], {"default": "vae-a", "display_name": "VAE"})
+assert schema["required"]["model"] == (["model-b"], {"default": "model-b"})
+assert schema["required"]["unknown"] == ("STRING", {"default": "saved"})
+assert schema["required"]["multiple"] == (["a", "b"], {"default": ["a", "b"], "multiselect": True})
+ModelLoader.choices = ["model-a", "model-c"]
+assert cls.INPUT_TYPES()["required"]["model"] == (["model-c"], {})
+
+instance.clear()
+instance.update(saved_instance)
+definition.clear()
+definition.update(saved_definition)
+(root / "Shared.json").write_text(json.dumps(workflow), encoding="utf-8")
+
 settings_path = base / "user" / "default" / "comfy.settings.json"
 subfolder = root / "presets" / "shared"
 subfolder.mkdir(parents=True)

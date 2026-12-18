@@ -59,7 +59,7 @@ ComfyUI/
 - Connections from muted or bypassed nodes are not supported.
 - The source editor uses a separate ComfyUI browser tab. The ComfyUI Desktop embedded webview may block `window.open`; if so, allow popups or open ComfyUI in a regular browser.
 - The node schema is registered at ComfyUI startup. Changing the source interface requires a restart; editing the subgraph internals does not.
-- Combo widgets are exposed as editable strings for compatibility. Their currently selected values are retained.
+- Combo widgets use choices from connected internal node inputs, including through reroutes. When connected to multiple combo inputs, only their shared choices are offered. If choices cannot be determined, the widget falls back to an editable string and logs a warning.
 - String widgets use the connected internal inputs' single-line or multiline setting. If an input connects to both, it is multiline.
 - This implementation targets the legacy custom-node extension API used by ComfyUI custom nodes and should be tested against the exact ComfyUI Desktop build before relying on it in production.
 
